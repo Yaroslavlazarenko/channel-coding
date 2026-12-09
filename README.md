@@ -1,23 +1,77 @@
-python udpfile_server.py 7777 --bind 0.0.0.0 --outdir received -v
-python udpfile_client.py myfile.bin 127.0.0.1 7777
+# Channel Coding — Part 1: Echo Applications
 
+Simple UDP and TCP echo servers and clients in Python (standard library only, Python 3.9+).
 
-Как устроен протокол
+## Files
 
-Клиент отправляет START (имя и размер файла), затем DATA-пакеты по 1024 байта, затем END с SHA-256 всего файла.
-Каждый пакет защищён CRC32. Повреждённые пакеты сервер молча отбрасывает.
-Клиент ждёт ACK на каждый пакет и при тайм-ауте шлёт его заново (stop-and-wait ARQ). Дубликаты сервер подтверждает повторно.
-Файл сначала пишется как имя.part и переименовывается только после проверки размера и SHA-256.
-Сервер принимает один файл от первого клиента, приславшего START, и игнорирует остальных. Имя файла он очищает от путей, поэтому ../../evil.txt сохранится как evil.txt в --outdir.
+- `udp_echo.py` — UDP echo server and client
+- `tcp_echo.py` — TCP echo server and client
 
-Стиль и коды выхода те же, что в udpsay.py: argparse, логи в stderr, -v/-vv/-q, корректный Ctrl+C. Коды: 0, 1, 2, 124 (тайм-аут), 130 (SIGINT). Параметры: --timeout (ждать начала передачи), --idle-timeout (максимальная пауза во время передачи, по умолчанию 10 с), --overwrite, --max-size.
+## Usage
 
-Что проверено
+Show full CLI options:
 
-Файл 300 КБ без потерь: байты идентичны.
-Файл 60 КБ при 25% потерь в обе стороны: идентичен, 47 повторных отправок.
-Пустой файл: передаётся и принимается.
-Уже существующий файл без --overwrite: сервер отказывает, оба конца завершаются с кодом 1.
-Тайм-аут (124) и SIGINT (130) отрабатывают, остатков .part нет.
+```bash
+python3 udp_echo.py --help
+python3 tcp_echo.py --help
+```
 
-Клиент написан только для проверки. Если в задании клиент ваш, его пакеты должны совпадать с форматом в начале udpfile_proto.py. Опция клиента --loss имитирует потери, её удобно показать на защите вместе с Wireshark-захватом.
+### UDP Echo
+
+Start the server (default bind is `0.0.0.0`):
+
+```bash
+python3 udp_echo.py server 7777
+```
+
+Run the client (interactive input, finish with `Ctrl-D` or `Ctrl-C`):
+
+```bash
+python3 udp_echo.py client 127.0.0.1 7777
+```
+
+Send a redirected file or single message:
+
+```bash
+python3 udp_echo.py client 127.0.0.1 7777 < input.txt > echoed.txt
+python3 udp_echo.py client 127.0.0.1 7777 -m "hello"
+```
+
+Test against `ncat`:
+
+```bash
+ncat -u 127.0.0.1 7777
+```
+
+### TCP Echo
+
+Start the server (default bind is `0.0.0.0`):
+
+```bash
+python3 tcp_echo.py server 7777
+```
+
+Run the client (interactive input, finish with `Ctrl-D` or `Ctrl-C`):
+
+```bash
+python3 tcp_echo.py client 127.0.0.1 7777
+```
+
+Send a redirected file or single message:
+
+```bash
+python3 tcp_echo.py client 127.0.0.1 7777 < input.txt > echoed.txt
+python3 tcp_echo.py client 127.0.0.1 7777 -m "hello"
+```
+
+Test against `ncat`:
+
+```bash
+ncat 127.0.0.1 7777
+```
+
+## Notes
+
+- Logs go to `stderr` (`-q` for warnings only, `-vv` for per-packet debug logs); echoed data goes to `stdout`.
+- Stop servers with `Ctrl-C` (`SIGINT`) to print a short transfer summary and exit cleanly.
+- Exit codes: `0` success, `1` socket/OS error, `2` CLI error, `130` interrupted by `SIGINT`.
