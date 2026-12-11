@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""TCP echo server and client (0 ok, 1 OS err, 2 CLI err, 130 SIGINT)."""
+"""
+tcp_echo.py — TCP echo server and client with logging and graceful SIGINT.
+
+Exit codes: 0 success, 1 socket/OS error, 2 CLI error, 130 SIGINT.
+"""
 
 import argparse
 import logging
@@ -17,9 +21,12 @@ DEFAULT_CHUNK = 4096
 
 def configure_logging(verbosity: int = 1, quiet: bool = False) -> None:
     """Configure stderr logging (-q=WARNING, default/-v=INFO, -vv=DEBUG)."""
-    level = logging.WARNING if quiet else (
-        logging.DEBUG if verbosity >= 2 else logging.INFO
-    )
+    if quiet:
+        level = logging.WARNING
+    elif verbosity >= 2:
+        level = logging.DEBUG
+    else:
+        level = logging.INFO
     logging.basicConfig(
         level=level,
         format="%(asctime)s %(levelname)-7s %(name)s — %(message)s",
@@ -28,7 +35,7 @@ def configure_logging(verbosity: int = 1, quiet: bool = False) -> None:
 
 
 def int_range(lo: int, hi: int, label: str):
-    """Return an argparse type validator for integers in [lo, hi]."""
+    """Return an argparse validator for integers in [lo, hi]."""
     def _parse(raw: str) -> int:
         try:
             val = int(raw)
@@ -37,6 +44,7 @@ def int_range(lo: int, hi: int, label: str):
         if not (lo <= val <= hi):
             raise argparse.ArgumentTypeError(f"{label} must be {lo}..{hi}")
         return val
+
     return _parse
 
 
@@ -73,7 +81,8 @@ class TCPEchoServer:
         self.cfg = cfg
         self.stop_event = stop_event
         self.log = logging.getLogger("TCPEchoServer")
-        self.connections = self.bytes_echoed = 0
+        self.connections = 0
+        self.bytes_echoed = 0
         self.started = 0.0
 
     def _serve_client(self, conn: socket.socket, peer: tuple[str, int]) -> None:
@@ -105,10 +114,12 @@ class TCPEchoServer:
                 self.log.warning("client %s:%d error: %s", *peer, exc)
 
     def _log_summary(self) -> None:
-        dt = time.monotonic() - self.started
+        elapsed = time.monotonic() - self.started
         self.log.info(
             "summary: %d connection(s), %d bytes echoed, %.2fs",
-            self.connections, self.bytes_echoed, dt,
+            self.connections,
+            self.bytes_echoed,
+            elapsed,
         )
 
     def run(self) -> int:
@@ -120,7 +131,9 @@ class TCPEchoServer:
                 sock.listen(5)
                 sock.settimeout(POLL_SEC)
                 self.log.info(
-                    "listening on %s:%d", self.cfg.bind, self.cfg.port
+                    "listening on %s:%d",
+                    self.cfg.bind,
+                    self.cfg.port,
                 )
                 self._accept_loop(sock)
         except KeyboardInterrupt:
@@ -128,6 +141,7 @@ class TCPEchoServer:
         except OSError as exc:
             self.log.error("socket error: %s", exc)
             return 1
+
         self._log_summary()
         return 130
 
@@ -138,7 +152,8 @@ class TCPEchoClient:
     def __init__(self, cfg: ClientConfig):
         self.cfg = cfg
         self.log = logging.getLogger("TCPEchoClient")
-        self.bytes_sent = self.bytes_recv = 0
+        self.bytes_sent = 0
+        self.bytes_recv = 0
 
     def _recv_exact(self, sock: socket.socket, expected: int) -> bytes:
         chunks: list[bytes] = []
@@ -168,11 +183,12 @@ class TCPEchoClient:
         if self.cfg.message is not None:
             ok = self._exchange(sock, self.cfg.message.encode("utf-8"))
             return 0 if ok else 1
-        tty = sys.stdin.isatty()
-        read_next = (
-            sys.stdin.buffer.readline if tty
-            else lambda: sys.stdin.buffer.read(self.cfg.chunk_size)
-        )
+
+        if sys.stdin.isatty():
+            read_next = sys.stdin.buffer.readline
+        else:
+            read_next = lambda: sys.stdin.buffer.read(self.cfg.chunk_size)
+
         while chunk := read_next():
             if not self._exchange(sock, chunk):
                 return 1
@@ -181,7 +197,8 @@ class TCPEchoClient:
     def _log_summary(self) -> None:
         self.log.info(
             "summary: sent=%d bytes, received=%d bytes",
-            self.bytes_sent, self.bytes_recv,
+            self.bytes_sent,
+            self.bytes_recv,
         )
 
     def run(self) -> int:
@@ -190,7 +207,9 @@ class TCPEchoClient:
                 sock.settimeout(self.cfg.timeout)
                 sock.connect((self.cfg.host, self.cfg.port))
                 self.log.info(
-                    "connected to %s:%d", self.cfg.host, self.cfg.port
+                    "connected to %s:%d",
+                    self.cfg.host,
+                    self.cfg.port,
                 )
                 rc = self._run_stream(sock)
         except KeyboardInterrupt:
@@ -199,34 +218,71 @@ class TCPEchoClient:
         except OSError as exc:
             self.log.error("socket error: %s", exc)
             return 1
+
         self._log_summary()
         return rc
 
 
+def _add_client_args(sub: argparse._SubParsersAction) -> None:
+    cli = sub.add_parser("client", help="Run TCP echo client.")
+    cli.add_argument("host", help="Server host/IP address.")
+    cli.add_argument(
+        "port",
+        type=int_range(1, 65535, "port"),
+        help="Server TCP port.",
+    )
+    cli.add_argument(
+        "--timeout",
+        type=positive_float,
+        default=5.0,
+        help="Socket connect/read timeout in seconds.",
+    )
+    cli.add_argument(
+        "--chunk-size",
+        type=int_range(1, 65536, "chunk"),
+        default=DEFAULT_CHUNK,
+        help="Max payload bytes per write for piped/file input.",
+    )
+    cli.add_argument(
+        "-m",
+        "--message",
+        help="Send a single UTF-8 message instead of reading stdin.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create CLI parser with server and client subcommands."""
-    p = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="tcp_echo.py",
         description="TCP echo server and client.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("-v", "--verbose", action="count", default=1,
-                   help="Verbosity (-v=INFO, -vv=DEBUG).")
-    p.add_argument("-q", "--quiet", action="store_true", help="Warnings only.")
-    p.add_argument("--version", action="version", version="tcp_echo 1.0")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=1,
+        help="Increase verbosity (-v=INFO, -vv=DEBUG).",
+    )
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Warnings only (overrides -v).",
+    )
+    parser.add_argument("--version", action="version", version="tcp_echo 1.0")
+
+    sub = parser.add_subparsers(dest="cmd", required=True)
     srv = sub.add_parser("server", help="Run TCP echo server.")
-    srv.add_argument("port", type=int_range(1, 65535, "port"), help="TCP port.")
+    srv.add_argument(
+        "port",
+        type=int_range(1, 65535, "port"),
+        help="TCP port to listen on.",
+    )
     srv.add_argument("--bind", default="0.0.0.0", help="Local bind IP.")
-    cli = sub.add_parser("client", help="Run TCP echo client.")
-    cli.add_argument("host", help="Server host/IP.")
-    cli.add_argument("port", type=int_range(1, 65535, "port"), help="TCP port.")
-    cli.add_argument("--timeout", type=positive_float, default=5.0,
-                     help="Socket timeout in seconds.")
-    cli.add_argument("--chunk-size", type=int_range(1, 65536, "chunk"),
-                     default=DEFAULT_CHUNK, help="Max bytes per write.")
-    cli.add_argument("-m", "--message", help="Send a single UTF-8 message.")
-    return p
+
+    _add_client_args(sub)
+    return parser
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -239,8 +295,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             signal.signal(signal.SIGINT, lambda *_: stop_event.set())
             cfg = ServerConfig(bind=args.bind, port=args.port)
             return TCPEchoServer(cfg, stop_event).run()
+
         cfg = ClientConfig(
-            args.host, args.port, args.timeout, args.chunk_size, args.message
+            host=args.host,
+            port=args.port,
+            timeout=args.timeout,
+            chunk_size=args.chunk_size,
+            message=args.message,
         )
         return TCPEchoClient(cfg).run()
     except BrokenPipeError:
