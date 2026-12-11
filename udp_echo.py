@@ -203,6 +203,16 @@ class UDPEchoClient:
         return 0
 
 
+def _add_server_args(sub: argparse._SubParsersAction) -> None:
+    srv = sub.add_parser("server", help="Run UDP echo server.")
+    srv.add_argument(
+        "port",
+        type=int_range(1, 65535, "port"),
+        help="UDP port to bind.",
+    )
+    srv.add_argument("--bind", default="0.0.0.0", help="Local bind IP.")
+
+
 def _add_client_args(sub: argparse._SubParsersAction) -> None:
     cli = sub.add_parser("client", help="Run UDP echo client.")
     cli.add_argument("host", help="Server host/IP address.")
@@ -253,14 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version="udp_echo 1.0")
 
     sub = parser.add_subparsers(dest="cmd", required=True)
-    srv = sub.add_parser("server", help="Run UDP echo server.")
-    srv.add_argument(
-        "port",
-        type=int_range(1, 65535, "port"),
-        help="UDP port to bind.",
-    )
-    srv.add_argument("--bind", default="0.0.0.0", help="Local bind IP.")
-
+    _add_server_args(sub)
     _add_client_args(sub)
     return parser
 

@@ -223,6 +223,16 @@ class TCPEchoClient:
         return rc
 
 
+def _add_server_args(sub: argparse._SubParsersAction) -> None:
+    srv = sub.add_parser("server", help="Run TCP echo server.")
+    srv.add_argument(
+        "port",
+        type=int_range(1, 65535, "port"),
+        help="TCP port to listen on.",
+    )
+    srv.add_argument("--bind", default="0.0.0.0", help="Local bind IP.")
+
+
 def _add_client_args(sub: argparse._SubParsersAction) -> None:
     cli = sub.add_parser("client", help="Run TCP echo client.")
     cli.add_argument("host", help="Server host/IP address.")
@@ -273,14 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version="tcp_echo 1.0")
 
     sub = parser.add_subparsers(dest="cmd", required=True)
-    srv = sub.add_parser("server", help="Run TCP echo server.")
-    srv.add_argument(
-        "port",
-        type=int_range(1, 65535, "port"),
-        help="TCP port to listen on.",
-    )
-    srv.add_argument("--bind", default="0.0.0.0", help="Local bind IP.")
-
+    _add_server_args(sub)
     _add_client_args(sub)
     return parser
 
